@@ -17,7 +17,13 @@ import {
   statSync,
 } from 'node:fs'
 
-import type { EngineContext, HistoryListEntry, HistoryRequest, HistoryResult } from '../types'
+import type {
+  EngineContext,
+  HistoryDetailTurn,
+  HistoryListEntry,
+  HistoryRequest,
+  HistoryResult,
+} from '../types'
 import type { TmResult } from '../../tm'
 import { readBaseRecord, readCodexMeta } from './persistence.js'
 import { readDaemonState } from './supervisor.js'
@@ -103,6 +109,48 @@ function textFromContent(content: unknown): string | null {
     if (text !== null) parts.push(text)
   }
   return parts.length === 0 ? null : parts.join(' ')
+}
+
+function phaseAllowed(phase: unknown): boolean {
+  return phase === undefined || phase === null || phase === 'final_answer' || phase === 'commentary'
+}
+
+function assistantTextFromContent(content: unknown): string | null {
+  if (!Array.isArray(content)) return null
+  const parts: string[] = []
+  for (const item of content) {
+    if (!isPlainObject(item)) continue
+    if (item['type'] !== 'output_text') continue
+    const text = stringProp(item, 'text')
+    if (text !== null) parts.push(text)
+  }
+  return parts.length === 0 ? null : parts.join('')
+}
+
+function assistantTextFromEntry(entry: unknown): string | null {
+  if (!isPlainObject(entry)) return null
+  const payload = entry['payload']
+  if (!isPlainObject(payload)) return null
+
+  if (payload['type'] === 'agent_message' && phaseAllowed(payload['phase'])) {
+    return stringProp(payload, 'message')
+  }
+  if (payload['type'] === 'agentMessage' && phaseAllowed(payload['phase'])) {
+    return stringProp(payload, 'text')
+  }
+  if (
+    payload['type'] === 'message' &&
+    payload['role'] === 'assistant' &&
+    phaseAllowed(payload['phase'])
+  ) {
+    return assistantTextFromContent(payload['content'])
+  }
+
+  const item = payload['item']
+  if (isPlainObject(item) && item['type'] === 'agentMessage' && phaseAllowed(item['phase'])) {
+    return stringProp(item, 'text')
+  }
+  return null
 }
 
 function promptFromEntry(entry: unknown): string | null {
@@ -294,6 +342,52 @@ function truncateAssistant(text: string): string {
   return `${cps.slice(0, 1500).join('')}\n... (${cps.length - 1500} chars truncated; full text in jsonl)`
 }
 
+function readRecentTurns(path: string, count: number): readonly HistoryDetailTurn[] {
+  let content: string
+  try {
+    content = readFileSync(path, 'utf8')
+  } catch {
+    return []
+  }
+
+  const turns: HistoryDetailTurn[] = []
+  let pendingUser: string | null = null
+  for (const line of content.split('\n')) {
+    if (line.trim() === '') continue
+    let entry: unknown
+    try {
+      entry = JSON.parse(line)
+    } catch {
+      continue
+    }
+    const prompt = promptFromEntry(entry)
+    if (prompt !== null) {
+      pendingUser = prompt
+      continue
+    }
+    const assistant = assistantTextFromEntry(entry)
+    if (assistant !== null) {
+      turns.push({ user: pendingUser, assistant })
+      pendingUser = null
+    }
+  }
+  return turns.reverse().slice(0, count)
+}
+
+function formatRecentTurns(turns: readonly HistoryDetailTurn[]): string {
+  return turns.map((turn, index) =>
+    `turn ${index + 1}:\n` +
+    '  user:\n' +
+    `${indent(indent(turn.user !== null && turn.user !== '' ? turn.user : '(no user prompt)'))}\n` +
+    '  assistant:\n' +
+    `${indent(indent(truncateAssistant(turn.assistant)))}`
+  ).join('\n')
+}
+
+function formatUnavailableTurns(): string {
+  return '  (turn detail unavailable)'
+}
+
 function fmtTokenWindow(tokens: number): string {
   if (tokens >= 1_000_000 && tokens % 1_000_000 === 0) return `${tokens / 1_000_000}M`
   if (tokens >= 1000 && tokens % 1000 === 0) return `${tokens / 1000}k`
@@ -312,6 +406,7 @@ function detailHistory(
   selector: string,
   entries: readonly CodexHistoryEntry[],
   ctx: EngineContext,
+  turnCount: number,
 ): TmResult {
   if (!/^[0-9a-f-]{1,36}$/i.test(selector)) {
     return { code: 1, stdout: '', stderr: `tm: history: invalid thread-id prefix '${selector}'\n` }
@@ -334,9 +429,7 @@ function detailHistory(
   const snapshot = readCodexRolloutSnapshot(entry.threadId, ctx.env)
   const firstPrompt = entry.firstPrompt ?? '(no user prompt)'
   const ctxStr = fmtContext(snapshot)
-  const lastAssistant = snapshot?.lastAssistantText === null || snapshot?.lastAssistantText === undefined
-    ? '(no assistant text)'
-    : truncateAssistant(snapshot.lastAssistantText)
+  const recentTurns = readRecentTurns(entry.path, turnCount)
   const stdout =
     `thread:     ${entry.threadId}\n` +
     `rollout:    ${entry.path}\n` +
@@ -348,8 +441,8 @@ function detailHistory(
     'first prompt:\n' +
     `${indent(firstPrompt)}\n` +
     '\n' +
-    'last assistant:\n' +
-    `${indent(lastAssistant)}\n` +
+    'recent turns (newest first):\n' +
+    `${recentTurns.length > 0 ? formatRecentTurns(recentTurns) : formatUnavailableTurns()}\n` +
     '\n' +
     `resume: tm resume ${name} ${entry.threadId}\n`
   return { code: 0, stdout, stderr: '' }
@@ -365,7 +458,7 @@ export function codexHistory(req: HistoryRequest, ctx: EngineContext): HistoryRe
   const activeThreadId = readDaemonState(req.name)?.threadId ?? null
   const tmResult = req.index === null
     ? listHistory(req.name, entries, activeThreadId, ctx.now())
-    : detailHistory(req.name, req.index, entries, ctx)
+    : detailHistory(req.name, req.index, entries, ctx, req.turns ?? 2)
 
   if (tmResult.code !== 0) return { kind: 'failed', message: tmResult.stderr.trim(), tmResult }
   if (req.index === null) {

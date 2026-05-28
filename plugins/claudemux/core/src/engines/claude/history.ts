@@ -2,8 +2,8 @@
  * `tm history` — inspect a teammate name's past Claude Code sessions.
  *
  * Two modes: a list view (every transcript jsonl, newest first) and a
- * detail view (one chosen transcript's headers + first prompt + last
- * assistant text). Both modes parse the transcript jsonl natively,
+ * detail view (one chosen transcript's headers + first prompt + recent
+ * user/assistant turns). Both modes parse the transcript jsonl natively,
  * mirroring the `jq -s` / `jq` passes `bin/tm`'s `cmd_history` ran.
  */
 
@@ -17,7 +17,7 @@ import { dieRepoNotFound, projectDirForCwd } from './repo-fs'
 import { die } from './tmux'
 import type { ClaudeVerbEnv } from './env'
 import type { TmResult } from '../../tm'
-import type { HistoryListEntry } from '../types'
+import type { HistoryDetailTurn, HistoryListEntry } from '../types'
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -172,6 +172,7 @@ function historyTopic(content: string): string {
 interface HistoryData {
   firstPrompt: string
   lastAssistant: string
+  recentTurns: readonly HistoryDetailTurn[]
   createdTs: string
   used: string
   peak: string
@@ -180,6 +181,7 @@ interface HistoryData {
 const EMPTY_HISTORY: HistoryData = {
   firstPrompt: '',
   lastAssistant: '',
+  recentTurns: [],
   createdTs: '',
   used: '',
   peak: '',
@@ -197,6 +199,8 @@ function readHistoryData(content: string): HistoryData {
   try {
     const uPrompts: string[] = []
     const aTexts: string[] = []
+    const turns: HistoryDetailTurn[] = []
+    let pendingUser: string | null = null
     const usages: unknown[] = []
     const timestamps: unknown[] = []
     for (const line of content.split('\n')) {
@@ -206,14 +210,22 @@ function readHistoryData(content: string): HistoryData {
       if (!isPlainObject(entry)) throw new Error('jq-fail')
       if (entry.type === 'user') {
         const text = userPromptText(entry)
-        if (text !== null) uPrompts.push(text)
+        if (text !== null) {
+          uPrompts.push(text)
+          pendingUser = text
+        }
       } else if (entry.type === 'assistant') {
         const message = entry.message
         if (message !== null && message !== undefined) {
           if (!isPlainObject(message)) throw new Error('jq-fail')
           if (Array.isArray(message.content)) {
             const texts = contentTextItems(message.content)
-            if (texts !== null) aTexts.push(texts.join('\n'))
+            if (texts !== null) {
+              const assistant = texts.join('\n')
+              aTexts.push(assistant)
+              turns.push({ user: pendingUser, assistant })
+              pendingUser = null
+            }
           }
           if (message.usage !== null && message.usage !== undefined) {
             usages.push(message.usage)
@@ -247,6 +259,10 @@ function readHistoryData(content: string): HistoryData {
     return {
       firstPrompt: (uPrompts[0] ?? '').replace(/\n+$/, ''),
       lastAssistant: (aTexts[aTexts.length - 1] ?? '').replace(/\n+$/, ''),
+      recentTurns: turns.map((turn) => ({
+        user: turn.user === null ? null : turn.user.replace(/\n+$/, ''),
+        assistant: turn.assistant.replace(/\n+$/, ''),
+      })),
       createdTs,
       used,
       peak,
@@ -371,7 +387,12 @@ export async function claudeHistoryList(name: string, cwd: string | null, env: C
  * session. Resolves the prefix to a unique transcript, then prints
  * the history-detail block.
  */
-function historyDetail(teammateName: string, projectDir: string, prefix: string): TmResult {
+function historyDetail(
+  teammateName: string,
+  projectDir: string,
+  prefix: string,
+  turnCount: number,
+): TmResult {
   if (!/^[0-9a-f-]{1,36}$/.test(prefix)) {
     return die(`tm history: invalid sid prefix '${prefix}' — must match ^[0-9a-f-]{1,36}$`)
   }
@@ -435,15 +456,7 @@ function historyDetail(teammateName: string, projectDir: string, prefix: string)
     ctxStr = `${data.used} tokens · ${pct}% of ${wlabel} (${note})`
   }
 
-  let laDisplay = data.lastAssistant !== '' ? data.lastAssistant : '(no assistant text)'
-  if (data.lastAssistant !== '') {
-    const cps = [...data.lastAssistant]
-    if (cps.length > 1500) {
-      laDisplay =
-        `${cps.slice(0, 1500).join('')}\n` +
-        `... (${cps.length - 1500} chars truncated; full text in jsonl)`
-    }
-  }
+  const turns = recentTurnDisplays(data, turnCount)
   const fpDisplay = data.firstPrompt !== '' ? data.firstPrompt : '(no user prompt)'
 
   const stdout =
@@ -457,11 +470,39 @@ function historyDetail(teammateName: string, projectDir: string, prefix: string)
     'first prompt:\n' +
     `${indent(fpDisplay)}\n` +
     '\n' +
-    'last assistant:\n' +
-    `${indent(laDisplay)}\n` +
+    'recent turns (newest first):\n' +
+    `${formatRecentTurns(turns)}\n` +
     '\n' +
     `resume: tm resume ${teammateName} ${sidFull}\n`
   return { code: 0, stdout, stderr: '' }
+}
+
+function truncateAssistant(text: string): string {
+  if (text === '') return '(no assistant text)'
+  const cps = [...text]
+  if (cps.length > 1500) {
+    return (
+      `${cps.slice(0, 1500).join('')}\n` +
+      `... (${cps.length - 1500} chars truncated; full text in jsonl)`
+    )
+  }
+  return text
+}
+
+function recentTurnDisplays(data: HistoryData, count: number): readonly HistoryDetailTurn[] {
+  const selected = [...data.recentTurns].reverse().slice(0, count)
+  if (selected.length > 0) return selected
+  return [{ user: data.firstPrompt || null, assistant: data.lastAssistant }]
+}
+
+function formatRecentTurns(turns: readonly HistoryDetailTurn[]): string {
+  return turns.map((turn, index) =>
+    `turn ${index + 1}:\n` +
+    '  user:\n' +
+    `${indent(indent(turn.user !== null && turn.user !== '' ? turn.user : '(no user prompt)'))}\n` +
+    '  assistant:\n' +
+    `${indent(indent(truncateAssistant(turn.assistant)))}`
+  ).join('\n')
 }
 
 /**
@@ -495,10 +536,11 @@ export async function claudeHistory(args: readonly string[], env: ClaudeVerbEnv)
 
   const sidArg = args[1] ?? ''
   const cwdArg = args[2] && args[2].length > 0 ? args[2] : null
+  const turnsArg = args[3] && /^\d+$/.test(args[3]) ? Math.max(1, Number(args[3])) : 2
   if (sidArg === '') return (await claudeHistoryList(name, cwdArg, env)).tmResult
 
   const cwd = cwdArg ?? join(env.dispatcherDir, name)
   if (!isDirectory(cwd)) return dieRepoNotFound('history', name, cwd, env.dispatcherDir)
   const projectDir = projectDirForCwd(cwd, env)
-  return historyDetail(name, projectDir, sidArg)
+  return historyDetail(name, projectDir, sidArg, turnsArg)
 }

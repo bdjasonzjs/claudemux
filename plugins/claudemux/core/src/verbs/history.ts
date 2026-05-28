@@ -27,6 +27,7 @@ export interface HistoryArgs {
   readonly cwd: string | null
   /** `null` = list view; non-null = engine-specific detail selector. */
   readonly index: string | null
+  readonly turns: number
 }
 
 interface HistoryTarget {
@@ -141,7 +142,7 @@ function raw(result: HistoryResult): TmResult {
 export async function historyVerb(args: HistoryArgs, ctx: VerbContext): Promise<TmResult> {
   const target = await resolveHistoryTarget(args, ctx)
   if ('code' in target) return target
-  const req: HistoryRequest = { name: args.name, cwd: args.cwd, index: args.index }
+  const req: HistoryRequest = { name: args.name, cwd: args.cwd, index: args.index, turns: args.turns }
 
   if (args.index !== null) {
     // UUID-version short-circuit: when the prefix is long enough to expose

@@ -238,6 +238,54 @@ export function parseCtxArgs(args: readonly string[]): CtxArgs {
   return { repos, windowOverride: windowOverride as CtxWindowOverride, all }
 }
 
+export type HistoryArgs =
+  | { readonly name: string; readonly index: string | null; readonly turns: number }
+  | { readonly error: TmResult }
+
+export function parseHistoryArgs(args: readonly string[]): HistoryArgs {
+  let name = ''
+  let index: string | null = null
+  let turns = 2
+  let turnsSpecified = false
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!
+    if (arg === '--turns') {
+      if (i + 1 >= args.length) return { error: die('tm history: --turns requires a value') }
+      const value = args[i + 1]!
+      if (!isNonNegativeInteger(value) || Number(value) < 1) {
+        return { error: die(`tm history: --turns must be a positive integer (got: '${value}')`) }
+      }
+      turnsSpecified = true
+      turns = Number(value)
+      i++
+    } else if (arg.startsWith('--turns=')) {
+      const value = arg.slice('--turns='.length)
+      if (!isNonNegativeInteger(value) || Number(value) < 1) {
+        return { error: die(`tm history: --turns must be a positive integer (got: '${value}')`) }
+      }
+      turnsSpecified = true
+      turns = Number(value)
+    } else if (arg.startsWith('-')) {
+      return { error: die(`tm history: unknown flag: ${arg}`) }
+    } else if (name.length === 0) {
+      name = arg
+    } else if (index === null) {
+      index = arg
+    } else {
+      return { error: die('usage: tm history <name> [<sid-or-thread-prefix>] [--turns N]') }
+    }
+  }
+
+  if (name.length === 0) {
+    return { error: die('usage: tm history <name> [<sid-or-thread-prefix>] [--turns N]') }
+  }
+  if (turnsSpecified && index === null) {
+    return { error: die('tm history: --turns is only valid in detail mode (requires a sid/thread-id prefix)') }
+  }
+  return { name, index, turns }
+}
+
 export type ReloadArgs =
   | { readonly all: boolean; readonly repos: readonly string[] }
   | { readonly error: TmResult }

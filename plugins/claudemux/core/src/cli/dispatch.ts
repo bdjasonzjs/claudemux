@@ -39,6 +39,7 @@ import {
   inferSpawnEngine,
   legacySchemaError,
   parseCtxArgs,
+  parseHistoryArgs,
   parseReloadTargets,
   parseTimeoutMs,
   resolveRepoPath,
@@ -320,11 +321,16 @@ async function dispatchEngineVerb(
       return combineResults(results)
     }
     case 'history': {
-      const name = rest[0] ?? ''
-      if (name.length === 0) return die('usage: tm history <name> [<sid-or-thread-prefix>]')
-      const legacy = legacySchemaError(name, 'history')
+      const parsed = parseHistoryArgs(rest)
+      if ('error' in parsed) return parsed.error
+      const legacy = legacySchemaError(parsed.name, 'history')
       if (legacy !== null) return legacy
-      return historyVerb({ name, cwd: cwdForName(name, env), index: rest[1] ?? null }, ctx)
+      return historyVerb({
+        name: parsed.name,
+        cwd: cwdForName(parsed.name, env),
+        index: parsed.index,
+        turns: parsed.turns,
+      }, ctx)
     }
     case 'mem': {
       const name = rest[0] ?? ''

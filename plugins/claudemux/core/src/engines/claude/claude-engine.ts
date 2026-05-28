@@ -688,7 +688,7 @@ export class ClaudeEngine implements Engine {
         tmResult,
       }
     }
-    const result = await claudeHistory([req.name, req.index, cwd ?? ''], this.env)
+    const result = await claudeHistory([req.name, req.index, cwd ?? '', String(req.turns ?? 2)], this.env)
     if (result.code !== 0) {
       return { kind: 'failed', message: rstrip(result.stderr) || rstrip(result.stdout), tmResult: result }
     }

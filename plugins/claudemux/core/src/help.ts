@@ -353,7 +353,7 @@ export const HELP_TEXTS: Readonly<Record<string, string>> = {
       proves a 1M window; otherwise 200k is assumed (labelled
       accordingly). --window forces the assumption.
 `,
-  history: `tm history <name> [<sid-or-thread-prefix>]
+  history: `tm history <name> [<sid-or-thread-prefix>] [--turns N]
 
       Inspect this repo's past Claude sessions and Codex threads
       (live or dead). No id: list mode, newest-first table merged by
@@ -364,10 +364,12 @@ export const HELP_TEXTS: Readonly<Record<string, string>> = {
       teammate's session / thread. With a sid, thread id, or prefix:
       detail mode (full id, transcript / rollout path, size / line
       count, created time, ctx usage when present, first prompt,
-      last assistant text up to 1500 chars, ready-to-paste
-      'tm resume' command). Boundary vs 'tm last': last covers only
-      the current live teammate's reply; history covers any jsonl on
-      disk including killed sessions.
+      recent user/assistant turns newest-first, ready-to-paste
+      'tm resume' command). Detail mode defaults to the last 2 turns;
+      --turns N changes that count. Assistant text is capped at 1500
+      chars per turn. Boundary vs 'tm last': last covers only the
+      current live teammate's reply; history covers any jsonl on disk
+      including killed sessions.
 `,
   archive: `tm archive <id> [--status '<tag>']
 

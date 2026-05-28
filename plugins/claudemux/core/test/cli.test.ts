@@ -260,6 +260,59 @@ describe('unknown verb', () => {
   )
 })
 
+describe('history argument parsing', () => {
+  test('history detail forwards --turns to the selected engine', async () => {
+    const repo = `history-turns-${Date.now()}`
+    const dispatcherDir = mkdtempSync('/tmp/cmxcli-dispatcher-')
+    mkdirSync(join(dispatcherDir, repo), { recursive: true })
+    const seen: number[] = []
+    const fakeClaude = {
+      kind: 'claude',
+      history: async (req: { name: string; index: string | null; turns?: number }) => {
+        seen.push(req.turns ?? -1)
+        return {
+          kind: 'detail',
+          turn: { index: 0, startedAt: 0, summary: req.index ?? '' },
+          items: [],
+          tmResult: { code: 0, stdout: `turns=${req.turns}\n`, stderr: '' },
+        }
+      },
+    } as unknown as Engine
+    const registry = new EngineRegistry()
+    registry.register(fakeClaude)
+
+    try {
+      const prefix = '52778285-eab4-4'
+      const result = await runCli(
+        ['history', repo, prefix, '--turns', '4'],
+        fakeEnv({ dispatcherDir, engines: registry }),
+      )
+      expect(result).toEqual({ code: 0, stdout: 'turns=4\n', stderr: '' })
+      expect(seen).toEqual([4])
+    } finally {
+      rmSync(dispatcherDir, { recursive: true, force: true })
+    }
+  })
+
+  test('history rejects invalid --turns values', async () => {
+    const result = await runCli(['history', 'repo', 'abcdef', '--turns', '0'], fakeEnv())
+    expect(result).toEqual({
+      code: 1,
+      stdout: '',
+      stderr: "tm: tm history: --turns must be a positive integer (got: '0')\n",
+    })
+  })
+
+  test('history rejects --turns in list mode', async () => {
+    const result = await runCli(['history', 'repo', '--turns', '5'], fakeEnv())
+    expect(result).toEqual({
+      code: 1,
+      stdout: '',
+      stderr: 'tm: tm history: --turns is only valid in detail mode (requires a sid/thread-id prefix)\n',
+    })
+  })
+})
+
 describe.skip('native dispatch', () => {
   test('every TM_VERBS entry has a HELP_TEXTS entry', () => {
     // Pin the help catalog against the verb catalog so a new verb cannot

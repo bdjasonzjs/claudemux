@@ -148,8 +148,9 @@ persistence). A Codex teammate uses it directly — no tmux, no screen-scraping.
   context-window tokens, and percentage. `tm history <name>` scans Codex rollout
   files by recorded cwd, lists full canonical thread ids with age / size / topic
   (the exact string `tm resume` accepts), and expands a thread-id prefix into a
-  detail block with the rollout path, first prompt, last assistant text, and
-  the `tm resume` command.
+  detail block with the rollout path, first prompt, recent user/assistant turns
+  newest-first (default 2, configurable with `--turns N`), and the `tm resume`
+  command.
 - **Thread resume.** `tm resume <name> [<thread-id>]` for Codex starts a fresh
   per-teammate `app-server`. With an explicit thread id it writes that id back
   to `/tmp/teammate-codex/<name>/thread` and calls `thread/resume`; with no id

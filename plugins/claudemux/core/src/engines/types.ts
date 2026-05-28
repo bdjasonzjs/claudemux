@@ -230,6 +230,13 @@ export interface HistoryRequest {
   readonly cwd: string | null
   /** `null` = list view; non-null = engine-specific detail selector. */
   readonly index: string | null
+  /** Detail-mode turn count. Ignored in list mode. */
+  readonly turns?: number
+}
+
+export interface HistoryDetailTurn {
+  readonly user: string | null
+  readonly assistant: string
 }
 
 export type HistoryResult =

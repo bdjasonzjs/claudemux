@@ -116,7 +116,7 @@ name 必须 match `^[A-Za-z0-9][A-Za-z0-9_-]*$`,且全局唯一。
 | `tm kill <name>` | 优雅 `/exit`(clean worktree 由 Claude 自动清);dirty worktree 保留并在 stderr 提示用 `git worktree remove --force` 收尾。`/exit` 超时则 fallback `tmux kill-session`(SIGHUP)。 |
 | `tm archive <id> [--status '<tag>']` | 把 `active-dispatcher-tasks.md` 里一个收尾的 task 搬到 archive(收尾文字从 stdin 进)。 |
 | `tm ctx <name>… \| --all [--window 200k\|1m]` | 每个 teammate 的真实上下文用量,从 jsonl 的 `usage` 字段读,比 TUI 那个百分比准。 |
-| `tm history <name> [<sid-or-thread-prefix>]` | 列这个 teammate 的 Claude 历史 session 或 Codex thread(最新在前)。每行显示完整的 Claude `sid` 或 Codex thread id —— 即 `tm resume` 接受的字符串;当前 live session/thread 标 `*`。传 sid / thread-id 前缀则展开详情,并给出可直接粘贴的 `tm resume` 命令。 |
+| `tm history <name> [<sid-or-thread-prefix>] [--turns N]` | 列这个 teammate 的 Claude 历史 session 或 Codex thread(最新在前)。每行显示完整的 Claude `sid` 或 Codex thread id —— 即 `tm resume` 接受的字符串;当前 live session/thread 标 `*`。传 sid / thread-id 前缀则展开详情,按新到旧显示最近 user/assistant 轮次,并给出可直接粘贴的 `tm resume` 命令;默认 2 轮,`--turns N` 可改数量。 |
 | `tm mem <name>` | cat 父 repo 的 auto-memory `MEMORY.md`(FG 名 / 分支 / 进行中项目)。Worktree teammate 跟父 repo 共享 AutoMemory——`tm mem` 走 `identity.repo`,不是运行时 cwd。文件不存在 → stderr 一行提示 + exit 0 + 空 stdout。 |
 | `tm reload <name>… \| --all` | 给 teammate 派 `/reload-plugins`,插件更新后用。 |
 
